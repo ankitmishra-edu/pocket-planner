@@ -1,0 +1,335 @@
+import { useMemo, useState } from 'react';
+import { useAppContext } from '../../context/AppContext';
+import { Pie } from 'react-chartjs-2';
+import {
+  Chart as ChartJS,
+  ArcElement,
+  Tooltip,
+  Legend,
+  CategoryScale,
+  LinearScale,
+  BarElement,
+} from 'chart.js';
+import {
+  Wallet,
+  TrendingUp,
+  TrendingDown,
+  Calendar,
+  DollarSign,
+  PieChart,
+  AlertTriangle
+} from 'lucide-react';
+import { format, startOfMonth, endOfMonth, isWithinInterval, startOfWeek, endOfWeek, startOfQuarter, endOfQuarter, startOfYear, endOfYear, subMonths } from 'date-fns';
+
+// Register Chart.js components
+ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement);
+
+type DateFilter = 'today' | 'thisWeek' | 'thisMonth' | 'lastMonth' | 'thisQuarter' | 'thisYear';
+
+export default function Dashboard() {
+  const { expenses, planners, selectedCurrency, reminders } = useAppContext();
+  const [dateFilter, setDateFilter] = useState<DateFilter>('thisMonth');
+
+  // Calculate dashboard statistics
+  const stats = useMemo(() => {
+    const now = new Date();
+    let start, end;
+
+    switch (dateFilter) {
+      case 'today':
+        start = new Date(now.setHours(0, 0, 0, 0));
+        end = new Date(now.setHours(23, 59, 59, 999));
+        break;
+      case 'thisWeek':
+        start = startOfWeek(now);
+        end = endOfWeek(now);
+        break;
+      case 'thisMonth':
+        start = startOfMonth(now);
+        end = endOfMonth(now);
+        break;
+      case 'lastMonth':
+        const lastMonth = subMonths(now, 1);
+        start = startOfMonth(lastMonth);
+        end = endOfMonth(lastMonth);
+        break;
+      case 'thisQuarter':
+        start = startOfQuarter(now);
+        end = endOfQuarter(now);
+        break;
+      case 'thisYear':
+        start = startOfYear(now);
+        end = endOfYear(now);
+        break;
+    }
+
+    // Filter expenses for selected date range
+    const filteredExpenses = expenses.filter(expense =>
+      isWithinInterval(expense.date, { start, end })
+    );
+
+    // Calculate total income from planners
+    const totalIncome = planners.reduce((sum, planner) => {
+      return sum + planner.initialAmount;
+    }, 0);
+
+    // Calculate total expenses
+    const totalExpenses = filteredExpenses.reduce((sum, expense) => {
+      return sum + expense.amount;
+    }, 0);
+
+    // Calculate expenses by category
+    const expensesByCategory = filteredExpenses.reduce((acc, expense) => {
+      acc[expense.category] = (acc[expense.category] || 0) + expense.amount;
+      return acc;
+    }, {} as Record<string, number>);
+
+    // Get active reminders
+    const activeReminders = reminders.filter(reminder => reminder.isActive);
+
+    return {
+      totalIncome,
+      totalExpenses,
+      balance: totalIncome - totalExpenses,
+      expensesByCategory,
+      activeReminders: activeReminders.length,
+      totalPlanners: planners.length
+    };
+  }, [expenses, planners, reminders, dateFilter]);
+
+  // Prepare pie chart data
+  const pieChartData = {
+    labels: Object.keys(stats.expensesByCategory),
+    datasets: [
+      {
+        data: Object.values(stats.expensesByCategory),
+        backgroundColor: [
+          '#10B981', '#3B82F6', '#8B5CF6', '#F59E0B', '#EF4444',
+          '#06B6D4', '#84CC16', '#F97316', '#6366F1', '#6B7280'
+        ],
+        borderWidth: 2,
+        borderColor: '#ffffff'
+      }
+    ]
+  };
+
+  const chartOptions = {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: {
+        position: 'bottom' as const,
+        labels: {
+          padding: 20,
+          usePointStyle: true
+        }
+      },
+      tooltip: {
+        callbacks: {
+          label: (context: any) => {
+            const label = context.label || '';
+            const value = context.parsed;
+            const total = context.dataset.data.reduce((acc: number, val: number) => acc + val, 0);
+            const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : 0;
+            return `${label}: ${selectedCurrency.symbol}${value.toFixed(2)} (${percentage}%)`;
+          }
+        }
+      }
+    }
+  };
+
+  const renderFilterButtons = () => {
+    const filters: { label: string; value: DateFilter }[] = [
+      { label: 'Today', value: 'today' },
+      { label: 'This Week', value: 'thisWeek' },
+      { label: 'This Month', value: 'thisMonth' },
+      { label: 'Last Month', value: 'lastMonth' },
+      { label: 'This Quarter', value: 'thisQuarter' },
+      { label: 'This Year', value: 'thisYear' },
+    ];
+
+    return (
+      <div className="flex flex-wrap gap-2 mb-6">
+        {filters.map(filter => (
+          <button
+            key={filter.value}
+            onClick={() => setDateFilter(filter.value)}
+            className={`px-4 py-2 text-sm font-medium rounded-full transition-colors ${
+              dateFilter === filter.value
+                ? 'bg-primary-600 text-white'
+                : 'bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600'
+            }`}
+          >
+            {filter.label}
+          </button>
+        ))}
+      </div>
+    );
+  };
+
+  // Recent expenses
+  const recentExpenses = expenses
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    .slice(0, 5);
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex justify-between items-center">
+        <div>
+          <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Dashboard</h1>
+          <p className="text-gray-600 dark:text-gray-400">Your financial overview</p>
+        </div>
+      </div>
+
+      {renderFilterButtons()}
+
+      {/* Stats Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {/* Total Income */}
+        <div className="card">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-medium text-gray-600">Total Income</p>
+              <p className="text-2xl font-bold text-green-600">
+                {selectedCurrency.symbol}{stats.totalIncome.toFixed(2)}
+              </p>
+            </div>
+            <div className="bg-green-100 p-3 rounded-full">
+              <TrendingUp className="h-6 w-6 text-green-600" />
+            </div>
+          </div>
+        </div>
+
+        {/* Total Expenses */}
+        <div className="card">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-medium text-gray-600">Total Expenses</p>
+              <p className="text-2xl font-bold text-red-600">
+                {selectedCurrency.symbol}{stats.totalExpenses.toFixed(2)}
+              </p>
+            </div>
+            <div className="bg-red-100 p-3 rounded-full">
+              <TrendingDown className="h-6 w-6 text-red-600" />
+            </div>
+          </div>
+        </div>
+
+        {/* Balance */}
+        <div className="card">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-medium text-gray-600">Current Balance</p>
+              <p className={`text-2xl font-bold ${stats.balance >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                {selectedCurrency.symbol}{stats.balance.toFixed(2)}
+              </p>
+            </div>
+            <div className={`p-3 rounded-full ${stats.balance >= 0 ? 'bg-green-100' : 'bg-red-100'}`}>
+              <Wallet className={`h-6 w-6 ${stats.balance >= 0 ? 'text-green-600' : 'text-red-600'}`} />
+            </div>
+          </div>
+        </div>
+
+        {/* Active Planners */}
+        <div className="card">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-medium text-gray-600">Active Planners</p>
+              <p className="text-2xl font-bold text-blue-600">{stats.totalPlanners}</p>
+            </div>
+            <div className="bg-blue-100 p-3 rounded-full">
+              <Calendar className="h-6 w-6 text-blue-600" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Charts Section */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Expenses by Category Chart */}
+        <div className="card">
+          <div className="flex items-center justify-between mb-6">
+            <h3 className="text-lg font-semibold text-gray-900">Expenses by Category</h3>
+            <PieChart className="h-5 w-5 text-gray-500" />
+          </div>
+          {Object.keys(stats.expensesByCategory).length > 0 ? (
+            <div className="h-80">
+              <Pie data={pieChartData} options={chartOptions} />
+            </div>
+          ) : (
+            <div className="h-80 flex items-center justify-center text-gray-500">
+              <div className="text-center">
+                <PieChart className="h-12 w-12 mx-auto mb-4 text-gray-300" />
+                <p>No expenses to display</p>
+                <p className="text-sm">Add some expenses to see the chart</p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Recent Expenses */}
+        <div className="card">
+          <div className="flex items-center justify-between mb-6">
+            <h3 className="text-lg font-semibold text-gray-900">Recent Expenses</h3>
+            <DollarSign className="h-5 w-5 text-gray-500" />
+          </div>
+          {recentExpenses.length > 0 ? (
+            <div className="space-y-4">
+              {recentExpenses.map((expense) => (
+                <div key={expense.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                  <div className="flex-1">
+                    <p className="font-medium text-gray-900">{expense.description}</p>
+                    <p className="text-sm text-gray-600">{expense.category}</p>
+                    <p className="text-xs text-gray-500">{format(expense.date, 'MMM dd, yyyy')}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-semibold text-red-600">
+                      -{selectedCurrency.symbol}{expense.amount.toFixed(2)}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="h-64 flex items-center justify-center text-gray-500">
+              <div className="text-center">
+                <DollarSign className="h-12 w-12 mx-auto mb-4 text-gray-300" />
+                <p>No recent expenses</p>
+                <p className="text-sm">Start tracking your expenses</p>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Quick Actions */}
+      <div className="card">
+        <h3 className="text-lg font-semibold text-gray-900 mb-4">Quick Actions</h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <a href="/planners" className="btn-primary p-4 text-left no-underline">
+            <Calendar className="h-6 w-6 mb-2" />
+            <div>
+              <p className="font-medium">Add New Planner</p>
+              <p className="text-sm opacity-90">Create a new expense planner</p>
+            </div>
+          </a>
+          <a href="/expenses" className="btn-secondary p-4 text-left no-underline">
+            <DollarSign className="h-6 w-6 mb-2 text-gray-600" />
+            <div>
+              <p className="font-medium text-gray-900">Add Expense</p>
+              <p className="text-sm text-gray-600">Record a new expense</p>
+            </div>
+          </a>
+          <a href="/reminders" className="btn-outline p-4 text-left no-underline">
+            <AlertTriangle className="h-6 w-6 mb-2 text-gray-600" />
+            <div>
+              <p className="font-medium text-gray-900">Set Reminder</p>
+              <p className="text-sm text-gray-600">Create a new reminder</p>
+            </div>
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+}
